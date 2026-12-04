@@ -46,11 +46,11 @@ export function getSmartSearchStatus(signal?: AbortSignal) {
   return captureRequest<SmartSearchStatus>('smart-search/status', { signal })
 }
 
-export function runSmartSearch(query: string, contentMode: ContentMode, csrf: string, signal?: AbortSignal) {
+export function runSmartSearch(query: string, contentMode: ContentMode, csrf: string, signal?: AbortSignal, mode: 'standard' | 'ai' = 'standard') {
   return captureRequest<SmartSearchResult>('smart-search', {
     method: 'POST', signal,
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-    body: JSON.stringify({ query, content_mode: contentMode }),
+    body: JSON.stringify({ query, content_mode: contentMode, mode }),
   })
 }
 
