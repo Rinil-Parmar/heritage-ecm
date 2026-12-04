@@ -64,6 +64,7 @@ class SearchPlan(BaseModel):
 
 class SmartSearchRequest(BaseModel):
     query: str = Field(min_length=2, max_length=500)
+    mode: Literal["standard", "ai"] = "standard"
     content_mode: Literal["all_terms", "exact_phrase"] = "all_terms"
 
 
@@ -239,7 +240,7 @@ def metadata_criteria(query: str, catalog: dict[str, list[dict]]) -> tuple[list[
     # field exists. Numeric “from 2023” is deliberately excluded.
     country = metadata_field(catalog, "country")
     if country and str(country["name"]) not in used_fields:
-        match = re.search(r"\bfrom\s+([A-Za-z][A-Za-z .'-]{1,50}?)" + stop, query, flags=re.I)
+        match = re.search(r"\b(?:from|in)\s+([A-Za-z][A-Za-z .'-]{1,50}?)" + stop, query, flags=re.I)
         if match:
             value = match.group(1).strip(" .,-")
             if value.casefold() in COUNTRY_NAMES:
@@ -280,7 +281,7 @@ def standard_plan(
                     keywords = re.sub(rf"\b{re.escape(token.rstrip('s'))}(?:s|es)?\b", " ", keywords, flags=re.I)
     keywords = re.sub(
         r"\b(?:from|to|between|and|in|created|dated|show|find|search|give|list|records?|documents?|"
-        r"tagged|tag|cabinet|folder|type|all|me|the|with|that|which|mention(?:s|ed|ing)?|"
+        r"tagged|tag|cabinet|folder|type|all|me|the|with|that|which|found|written|mention(?:s|ed|ing)?|"
         r"contain(?:s|ed|ing)?|discuss(?:es|ed|ing)?|about|content)\b",
         " ", keywords, flags=re.I,
     )
@@ -387,22 +388,16 @@ def search_params(plan: SearchPlan, page: int = 1) -> dict[str, str | int]:
         params["datetime_created"] = f">={datetime.combine(plan.created_from, time.min).isoformat()}"
     elif plan.created_to:
         params["datetime_created"] = f"<={datetime.combine(plan.created_to, time.max).isoformat()}"
-    # Mayan assigns unscoped ``q`` terms to scope 0. Metadata scopes must start
-    # at 1 when q is present, otherwise both expressions collide at scope 0
-    # and Mayan rejects the request with HTTP 400.
-    scopes: list[str] = ["0"] if plan.keywords else []
-    metadata_start = 1 if plan.keywords else 0
-    for index, item in enumerate(plan.metadata, start=metadata_start):
-        params[f"__{index}_metadata__metadata_type__name"] = f"={item.field}"
-        params[f"__{index}_metadata__value"] = item.value
-        scopes.append(str(index))
-    while len(scopes) > 1:
-        left, right = scopes.pop(0), scopes.pop(0)
-        combined = f"{left}{right}"
-        params[f"__operator_{left}_{right}"] = f"AND_{combined}"
-        scopes.insert(0, combined)
-    if plan.metadata and scopes:
-        params["__result"] = scopes[0]
+    # Keep the entire request in Mayan's advanced syntax. Any __scope key
+    # selects the scoped interpreter, which ignores ordinary q/date/type keys.
+    # Multiple metadata pairs need a separate paired-field retrieval strategy;
+    # do not flatten them into an ambiguous cross-field match.
+    if len(plan.metadata) > 1:
+        raise HTTPException(422, "Search with one metadata condition at a time, such as Country = Greece. Other filters and keywords can still be combined.")
+    if plan.metadata:
+        item = plan.metadata[0]
+        params["metadata__metadata_type__name"] = '=' + item.field
+        params["metadata__value"] = '"' + item.value.replace('"', ' ').strip() + '"'
     return params
 
 
@@ -455,7 +450,7 @@ async def smart_search(request: Request, body: SmartSearchRequest):
     catalog = await catalog_for(request)
     mode: Literal["ai", "standard"] = "standard"
     warning = ""
-    if provider_ready(settings):
+    if body.mode == "ai" and provider_ready(settings):
         if not store_for(request).allow_ai_search(session.username, settings.ai_searches_per_minute, settings.ai_searches_per_day):
             raise HTTPException(429, "Smart search limit reached. Refine your existing results or try again later.")
         try:
@@ -466,7 +461,8 @@ async def smart_search(request: Request, body: SmartSearchRequest):
             warning = "AI interpretation is temporarily unavailable; a standard archive search was used."
     else:
         plan = standard_plan(body.query.strip(), catalog, body.content_mode)
-        warning = "AI setup is pending; recognizable filters and keywords were applied."
+        if body.mode == "ai":
+            warning = "AI setup is pending; standard search was used."
     plan = validate_catalog_plan(plan, catalog)
     # Search mode is a user control, never a provider decision.
     plan = plan.model_copy(update={"content_mode": body.content_mode})

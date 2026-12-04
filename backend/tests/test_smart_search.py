@@ -49,10 +49,9 @@ def test_exact_phrase_quotes_only_the_mayan_content_query():
     )
     params = search_params(plan)
     assert params["q"] == '"blue stone"'
-    assert params["__1_metadata__metadata_type__name"] == "=country"
-    assert params["__1_metadata__value"] == "Canada"
-    assert params["__operator_0_1"] == "AND_01"
-    assert params["__result"] == "01"
+    assert params["metadata__metadata_type__name"] == "=country"
+    assert params["metadata__value"] == '"Canada"'
+    assert not any(key.startswith('__') for key in params)
 
 
 def test_from_trench_is_content_not_a_country_filter():
@@ -60,6 +59,14 @@ def test_from_trench_is_content_not_a_country_filter():
     assert plan.metadata == []
     assert plan.keywords == "ceramic assemblage trench"
     assert search_params(plan)["q"] == "ceramic assemblage trench"
+
+
+def test_country_location_does_not_become_a_required_content_term():
+    for query in ('find the document written in Greece', 'found the document in Greece', 'Find documents from Greece'):
+        plan = standard_plan(query, CATALOG)
+        assert plan.keywords == ''
+        assert plan.metadata == [MetadataCriterion(field='country', value='Greece')]
+        assert 'q' not in search_params(plan, 1)
 
 
 def test_untrusted_plan_values_are_removed_before_search():
@@ -81,9 +88,9 @@ def test_search_params_scope_metadata_and_dates():
     )
     params = search_params(plan, 3)
     assert params["page"] == 3
-    assert params["__0_metadata__metadata_type__name"] == "=country"
-    assert params["__0_metadata__value"] == "Canada"
-    assert params["__result"] == "0"
+    assert params["metadata__metadata_type__name"] == "=country"
+    assert params["metadata__value"] == '"Canada"'
+    assert not any(key.startswith('__') for key in params)
     assert str(params["datetime_created"]).startswith("[]2024-01-01")
 
 

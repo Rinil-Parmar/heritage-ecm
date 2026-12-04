@@ -30,6 +30,7 @@ export function SmartSearch({ csrf }: { csrf: string }) {
   const navigate = useNavigate()
   const [status, setStatus] = useState<SmartSearchStatus | null>(null)
   const [query, setQuery] = useState('')
+  const [searchMode, setSearchMode] = useState<'standard' | 'ai'>('standard')
   const [contentMode, setContentMode] = useState<ContentMode>('all_terms')
   const [result, setResult] = useState<SmartSearchResult | null>(null)
   const [loading, setLoading] = useState(false)
@@ -57,10 +58,12 @@ export function SmartSearch({ csrf }: { csrf: string }) {
     activeRequest.current?.abort()
     const controller = new AbortController()
     activeRequest.current = controller
+    setPageLoading(false)
     setLoading(true)
+    setResult(null)
     setError('')
     try {
-      setResult(await runSmartSearch(value, contentMode, csrf, controller.signal))
+      setResult(await runSmartSearch(value, contentMode, csrf, controller.signal, searchMode))
       setRecentQueries(current => {
         const next = [value, ...current.filter(item => item.toLowerCase() !== value.toLowerCase())].slice(0, 6)
         localStorage.setItem(RECENT_KEY, JSON.stringify(next))
@@ -76,7 +79,7 @@ export function SmartSearch({ csrf }: { csrf: string }) {
   }
 
   async function changePage(page: number) {
-    if (!result || pageLoading) return
+    if (!result || pageLoading || loading) return
     activeRequest.current?.abort()
     const controller = new AbortController()
     activeRequest.current = controller
@@ -108,6 +111,10 @@ export function SmartSearch({ csrf }: { csrf: string }) {
   }
 
   function useQuery(value: string, mode: ContentMode = 'all_terms') {
+    activeRequest.current?.abort()
+    activeRequest.current = null
+    setLoading(false)
+    setPageLoading(false)
     setQuery(value)
     setContentMode(mode)
     setResult(null)
@@ -146,6 +153,11 @@ export function SmartSearch({ csrf }: { csrf: string }) {
           <h1 className="font-serif text-3xl leading-tight tracking-tight sm:text-5xl">Ask your archive.</h1>
           <p className="mt-4 max-w-2xl text-sm leading-7 text-stone-200 sm:text-base">Describe the records you need in everyday language. ArcheoVault turns your request into verified archive filters and shows only records your account can access.</p>
           <form onSubmit={search} className="mt-7">
+            <fieldset disabled={loading || pageLoading} className="mb-4 flex flex-wrap gap-2">
+              <legend className="mb-2 text-sm font-medium">How would you like to search?</legend>
+              {(['standard', 'ai'] as const).map(mode => <button key={mode} type="button" disabled={mode === 'ai' && !status?.ai_enabled} aria-pressed={searchMode === mode} onClick={() => setSearchMode(mode)} className={`rounded-xl border px-4 py-2 text-sm font-semibold disabled:opacity-40 ${searchMode === mode ? 'border-amber-200 bg-amber-100 text-stone-900' : 'border-white/25 text-white hover:bg-white/10'}`}>{mode === 'standard' ? 'Standard search' : 'AI-assisted search'}</button>)}
+            </fieldset>
+            <p className="mb-4 text-xs leading-5 text-stone-200">{searchMode === 'ai' ? 'Your question and filter names are sent to OpenAI. Results still follow your document permissions.' : 'Search using keywords and recognized filters. No OpenAI request is made.'}</p>
             <label htmlFor="smart-search" className="sr-only">Describe the documents you want to find</label>
             <div className="rounded-2xl bg-white p-2 shadow-xl shadow-black/10 focus-within:ring-3 focus-within:ring-amber-200/40">
               <div className="grid items-center gap-2 sm:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -153,12 +165,12 @@ export function SmartSearch({ csrf }: { csrf: string }) {
                 <textarea ref={searchInput} id="smart-search" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === 'Escape' && query) clearSearch(); if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); search() } }} maxLength={500} rows={1} placeholder="Example: Excavation reports from Canada between 2023 and 2025" className="min-h-12 max-h-28 w-full resize-y border-0 bg-transparent px-3 py-3 text-sm leading-6 text-stone-900 outline-none placeholder:text-stone-400 sm:text-base" />
                 <div className="flex items-center justify-end gap-2 self-stretch sm:self-center">
                   {(query || result || error) && <button type="button" onClick={clearSearch} className="inline-flex min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-semibold text-stone-600 hover:bg-stone-100 hover:text-stone-900"><X aria-hidden size={16} />{loading ? 'Cancel' : 'Clear'}</button>}
-                  <button disabled={loading || query.trim().length < 2} className="inline-flex min-h-12 min-w-28 items-center justify-center gap-2 rounded-xl bg-[#b48b35] px-5 text-sm font-semibold text-white hover:bg-[#9c762b] disabled:cursor-not-allowed disabled:opacity-50">{loading ? 'Searching…' : 'Search'}<ArrowRight aria-hidden size={16} /></button>
+                  <button disabled={loading || query.trim().length < 2} className="inline-flex min-h-12 min-w-28 items-center justify-center gap-2 rounded-xl bg-[#e5c886] px-5 text-sm font-semibold text-[#233b33] hover:bg-[#f0dcae] disabled:cursor-not-allowed disabled:opacity-50">{loading ? 'Searching…' : 'Search'}<ArrowRight aria-hidden size={16} /></button>
                 </div>
               </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs text-stone-300">
-              <div className="flex flex-wrap items-center gap-2"><span>{query.length}/500 characters</span><span aria-hidden className="text-white/25">·</span><span>Searches Mayan parsed and OCR text</span></div>
+              <div className="flex flex-wrap items-center gap-2"><span>{query.length}/500 characters</span><span aria-hidden className="text-white/25">·</span><span>Searches extracted text and scanned document text</span></div>
               <span className="inline-flex items-center gap-1.5"><ShieldCheck aria-hidden size={14} />Your existing permissions are always enforced</span>
             </div>
             <fieldset className="mt-4 flex flex-wrap gap-2"><legend className="sr-only">Document content matching</legend><button type="button" aria-pressed={contentMode === 'all_terms'} onClick={() => setContentMode('all_terms')} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${contentMode === 'all_terms' ? 'border-amber-200 bg-amber-100 text-stone-900' : 'border-white/20 bg-white/5 text-stone-200 hover:bg-white/10'}`}>All content terms</button><button type="button" aria-pressed={contentMode === 'exact_phrase'} onClick={() => setContentMode('exact_phrase')} className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition ${contentMode === 'exact_phrase' ? 'border-amber-200 bg-amber-100 text-stone-900' : 'border-white/20 bg-white/5 text-stone-200 hover:bg-white/10'}`}>Exact content phrase</button></fieldset>
@@ -189,6 +201,10 @@ export function SmartSearch({ csrf }: { csrf: string }) {
       {error && <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-900"><p className="font-semibold">Search could not be completed</p><p className="mt-1">{error}</p><button onClick={() => search()} className="mt-3 font-semibold underline underline-offset-4">Try again</button></div>}
 
       {result && !loading && <>
+        <div role="status" className="rounded-2xl border border-[#cbdad1] bg-[#edf3ef] px-6 py-5 text-sm leading-7 text-[#233b33]">
+          <p className="font-semibold">{result.count ? 'Here’s what your archive returned.' : 'No records matched this request.'}</p>
+          <p>{result.count ? `${result.count.toLocaleString()} accessible records match the search conditions shown below. Open a record to check its full text and research context.` : 'Try a shorter phrase or remove a filter. Scanned documents become searchable after their text has been extracted.'}</p>
+        </div>
         <section className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-4"><div><p className="text-xs font-semibold tracking-[0.15em] text-stone-500 uppercase">What I understood</p><p className="mt-2 text-sm text-stone-600">{result.plan.explanation}</p></div><span className={`rounded-full px-3 py-1.5 text-xs font-semibold ${result.mode === 'ai' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>{result.mode === 'ai' ? 'AI assisted' : 'Standard search'}</span></div>
           <div className="mt-4 flex flex-wrap gap-2">{result.interpretation.map(item => <span key={item} className="rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs text-stone-700">{item}</span>)}</div>
